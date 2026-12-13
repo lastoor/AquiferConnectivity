@@ -16,6 +16,152 @@ Example:
 ./scripts/run_in_fmm_env.sh python ./scripts/run_fmm.py --help
 ```
 
+## 3D CPU travel times
+
+The 3D solvers are separate from the 2D Monte Carlo runners and their output
+schema. From this directory use Python with NumPy and SciPy
+('scikit-fmm' is only needed for the original scikit solver):
+
+~~~bash
+PYTHONPATH=src python -m unittest discover -s tests -p test_fm_3d.py -v
+~~~
+
+The array layout is **(nz, ny, nx)**. Each vector has components **(x, y, z)**
+in physical length/time. Supply **nodal pore velocity**, not staggered face
+fluxes or Darcy flux without the porosity correction. Spacing is **(dx, dy, dz)**;
+there are nx−1 x-intervals. The two examples below solve *different* equations.
+
+~~~python
+import numpy as np
+from fmm_core import FMASR3D, solve_conic_slab_3d
+
+W = np.zeros((5, 6, 11, 3))
+W[..., 0] = 2.0
+spacing = (0.5, 0.5, 0.5)
+outlet = np.zeros(W.shape[:-1], dtype=bool)
+outlet[..., -1] = True
+march = FMASR3D.from_velocity_field(W, spacing=spacing, direction="to_source")
+T_randers = march.solve(outlet)                    # inlet: 2.5
+T_adv = solve_conic_slab_3d(W, spacing=spacing)      # inlet: 2.5
+T_wind = solve_conic_slab_3d(W, spacing=spacing, self_speed=0.5)  # inlet: 2.0
+~~~
+
+**Static Randers solver.** In the local direction of W the effective speed
+is |W|, opposite to it |W|/back_factor, and transverse to it
+perp_ratio × |W|, following the 2D calibration. Use isotropic_only=True
+for scalar speed. Zero speeds are rejected unless min_speed is explicitly
+set (regularization, not exclusion of obstacles). The default
+direction="from_source" propagates outward from a zero-valued source;
+"to_source" gives cost *to* that mask. Without a mask, solve() instead
+sets the exterior stencil collar to zero. With a mask the graph stays in
+the rectangular grid. It does not model internal obstacles or blocked edges.
+
+FMASR3D refines a common cube fan until a strictly positive lower bound
+on the directional derivative holds over every full triangle. If the
+original bounds find no certified radius up to max_radius, it also tests
+a transformed-angle bound: when the physical angular diameter is δ and
+the elliptic metric factor A has condition number κ, the cosine of any
+pair after applying A is at least (1−q²)/(1+q²) for q=κ tan(δ/2)<1.
+This certifies the Randers directional derivative when that cosine
+exceeds the fractional drift bound. For example, on unit cubic cells,
+perp_ratio=0.1 and back_factor=10 need only R=4 by this bound.
+Its 48R² triangles use primitive integer rays. It tests singleton, edge and
+triangle supports by analytic Hopf–Lax minimization, not only graph edges.
+The shared fan is conservative, not the asymptotically smallest fan.
+An insufficient max_radius raises an error rather than accepting a
+noncausal stencil. Inspect radius, face_count, bucket_width and queue_used.
+The default direct buckets use the certified gap, with no rounding of
+travel times. A large range of possible labels falls back to a heap;
+queue="heap" forces that reference implementation. With fixed radius and
+bounded speed range the dense-bucket march visits O(N) incidences on N
+nodes. This does not imply linear work for arbitrary anisotropy.
+
+**Downstream slab.** solve_conic_slab_3d computes cost to the full last
+x-plane, with optional terminal costs of shape (nz, ny). It requires
+W_x > 0 and 0 ≤ self_speed ≤ W_x everywhere. For positive self-speed s it
+samples velocities W+s u on the fast Zermelo branch with n_controls unit
+directions (default 64). For s=0 it approximates deterministic advection
+alone. The step is a frozen-velocity departure to the next plane followed
+by bilinear interpolation. Refine the grid and positive-speed angular
+sampling separately. This is **not** a solver for arbitrary mixed winds,
+nor the output-optimal special longitudinal transform.
+
+The default boundary="reject" disallows out-of-grid departures. A value of
++inf means no finite discrete update, not a proof of physical nonreachability:
+all positive-weight interpolation vertices must be viable, even if the
+exact characteristic would stay inside. Supply wall-consistent nodal
+velocities, or choose boundary="periodic" for nonduplicated periodic grids
+or boundary="edge" for constant extension of transverse values. The latter
+does not impose a no-flow boundary. A Randers or positive self-speed optimum
+is generally **not** a Pollock particle trajectory. These routines return
+values, not reconstructed paths.
+
+### 3D Finsler path reconstruction
+
+For the static solver, install Numba alongside NumPy and SciPy. The
+following optional CPU implementation uses the same certified triangular
+fan and analytic simplex updates as the reference solve, with exact binary
+heap ordering (even when the reference uses buckets). At fixed fan radius
+it requires O(N log N) time and O(N) storage. It also saves the unit
+physical direction to the winning barycentric predecessor at each node.
+Following that control differs from descending the Euclidean gradient.
+
+~~~python
+from fmm_core import trace_to_outlet
+
+# Continue the nodal example above. The zero set is the whole last x-plane.
+T, policy = march.solve_with_policy(outlet)
+k, j = np.unravel_index(T[..., 0].argmin(), T[..., 0].shape)
+start = (0., j*spacing[1], k*spacing[2])
+path_xyz = trace_to_outlet(policy, start, spacing=spacing)
+~~~
+
+The path uses normalized trilinear interpolation of predecessor directions,
+fourth-order Runge–Kutta in arc length and intersection with the outlet. The
+last interval continues the penultimate direction field because the terminal
+policy is zero. Interpolation through competing characteristics may smooth
+a corner or select a different branch. A reconstructed path is not a proof
+of a unique or exactly minimizing continuum geodesic. The diagnostic below
+keeps its integrated action separate from both the marching label and the
+advective particle time. Failed traces raise errors instead of adding an
+unverified final segment.
+
+From this directory, with `flow_SEED.npz` files from the 3D FlowSimulation
+solver and optional `pt_SEED.npz` files containing `fastest_path_xyz`:
+
+~~~bash
+PYTHONPATH=src python -m unittest discover -s tests -p test_policy_3d.py -v
+python validation3d/finsler_paths.py --directory output/ensemble --seeds 123 124
+# One tenth of local pore speed in the pure transverse and upstream directions:
+python validation3d/finsler_paths.py --directory output/strong --perp-ratio 0.1 --back-factor 10
+~~~
+
+The default seeds are 123–132. The script averages each face velocity
+component over its adjacent tangential faces to obtain nodal velocity
+(one-sided at walls). It minimizes the inlet label on that grid, checks
+the minimum on the eight-per-cell transverse midpoint lattice and writes
+`fm_SEED.npz` with `T_inlet`, `fm_time`, `dense_fm_time`, `path_xyz`,
+`length`, `action_time` (midpoint quadrature in trilinearly interpolated
+wind), and step-halving diagnostics. Here `perp_ratio` describes pure
+transverse motion; it does not cap the transverse component while steering
+along the wind. The archive flags `action_label_warning` when the
+integrated trace action and grid label differ by more than 10%; neither a
+flag nor its absence certifies continuum accuracy. When a particle file is present,
+`*_same_start` fields describe a second trace from the fastest sampled
+particle launch. Particle data do not enter the front solve.
+
+For the reproducible paired comparison, place the 3D-enabled
+[FlowSimulation](https://github.com/lastoor/FlowSimulation) checkout beside
+AquiferConnectivity and run:
+
+~~~bash
+PYTHONPATH=src:../../FlowSimulation python validation3d/compare.py --output-dir output/validation3d
+~~~
+
+The figures require Matplotlib 3.6 or newer; pass `--no-plots` for numerical
+checks and data only. See [validation3d](validation3d/) for the mapping between face velocities,
+physical boundaries, release points and the nodal target plane.
+
 ## Local Modules
 
 FMM-specific code lives in `./src/fmm_core`:

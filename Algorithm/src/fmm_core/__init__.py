@@ -1,3 +1,5 @@
+from .fm_3d import FMASR3D, solve_conic_slab_3d
+from .trace_3d import trace_to_outlet
 from .fmm import (
     ACCEPTED,
     FAR,
@@ -60,6 +62,9 @@ from .metrics import distance_distribution, directed_nn_distances, resample_by_a
 from .speed import prepare_fmm_speed
 
 __all__ = [
+    "FMASR3D",
+    "trace_to_outlet",
+    "solve_conic_slab_3d",
     "FAR",
     "NARROW",
     "ACCEPTED",
