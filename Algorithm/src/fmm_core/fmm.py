@@ -2,7 +2,6 @@ import heapq
 import math
 
 import numpy as np
-import skfmm
 
 FAR, NARROW, ACCEPTED = 0, 1, 2
 
@@ -171,6 +170,8 @@ def solve_travel_time_scikit(
     phi[source_mask] = 0.0
     phi_masked = np.ma.MaskedArray(phi, mask=~traversable_mask)
     speed_masked = np.ma.MaskedArray(speed, mask=~traversable_mask)
+    import skfmm  # Optional: the NumPy 3-D solvers do not require scikit-fmm.
+
     T_ma = skfmm.travel_time(phi_masked, speed_masked, dx=float(h), order=2)
     T = np.asarray(np.ma.filled(T_ma, np.inf), dtype=float)
 

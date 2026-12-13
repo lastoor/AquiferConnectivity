@@ -332,3 +332,40 @@
   - `PYTHONPATH=../../FlowSimulation:./src conda run -n taichi python -m py_compile scripts/run_fmm.py src/fmm_core/*.py`
   - `PYTHONPATH=../../FlowSimulation:./src conda run -n taichi pytest -q tests/test_fm_asr_conic.py` (20 passed)
   - `PYTHONPATH=../../FlowSimulation:./src conda run -n taichi pytest -q` (39 passed, 5 pre-existing FSM warnings)
+
+## 2026-12-13
+
+- Added 'FMASR3D' with certified whole-face Randers updates, exact bucket
+  ordering and a heap reference; added 'solve_conic_slab_3d' for downstream
+  Zermelo costs and the zero-self-speed advection limit. Existing 2D runners
+  and output schemas are unchanged; the 2D scikit backend imports scikit-fmm
+  only when called.
+- Added standalone analytic, constrained-minimization and queue-equivalence
+  checks in 'tests/test_fm_3d.py'; documented the companion FlowSimulation
+  comparison entry point 'validation3d/compare.py'.
+- Added the standalone validation3d comparison against the companion
+  FlowSimulation 3D solver. It checks uniform and stratified controls, fluxes,
+  Pollock versus cellwise DOP853, and the advection slab versus an independent
+  integration on the same trilinear velocity field. Randers and Zermelo
+  results are shown as distinct control objectives.
+- Validation: ran `python validation3d/compare.py` with default settings
+  (80 inlet centers and 327,680 CPU launches) and with
+  `--shape 4 5 8 --refinement 4 --no-plots` (20 centers and 320 launches).
+  Both passed; verified JSON/NPZ counts and normalized flux weights.
+- Added the optional Numba heap march with winning 3D Randers directions,
+  RK4 outlet tracing and validation3d/finsler_paths.py. Kept the velocity
+  reconstruction, free-inlet labels, matched particle starts, trace actions
+  and integration-step sensitivity separate. Tested against the reference
+  on small nonreversible fields, an analytic oblique plane characteristic,
+  a uniform CLI smoke case and ten 100 x 80 x 80 cell fields.
+- Added a metric-scaled angle certificate for strongly directional 3D
+  Randers fans when the original bounds cannot certify any allowed radius.
+  Kept the previously certified mild stencils. Added flags for configurable
+  pure-transverse and upstream speed and retained them in the ensemble
+  outputs. On cubic cells with each restricted to 0.1 times pore speed,
+  the full R=4 fan (768 triangles) is certified. The larger contrast
+  ensemble permits negative longitudinal velocity without switching to
+  a strictly downstream slab algorithm.
+- Recorded an explicit warning for more than a 10% difference between
+  an integrated reconstructed Randers action and its original grid label,
+  for both free and matched starts. This does not change either result.
