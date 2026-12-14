@@ -1,0 +1,9 @@
+{
+  "python": "3.12.16",
+  "numpy": "2.5.5",
+  "numba": "0.68.1",
+  "solver_sha256": "6d6b75a52eee0b9b484b58c8e8b096f87755cf6e4d2af2dc0ab6ebeaf75c0780",
+  "warmup_s": 0.3921076979999043,
+  "elapsed_s": 55.15070653399994,
+  "quick": false
+}

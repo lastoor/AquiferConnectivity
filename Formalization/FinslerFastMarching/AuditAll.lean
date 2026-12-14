@@ -10,7 +10,7 @@ set_option maxHeartbeats 0 in
 run_cmd do
   let env ← getEnv
   let roots : List Name := [`Regular, `RegularError, `RegularImprove, `Geometry,
-    `Conic, `Completion, `StencilCount, `FinslerFastMarching]
+    `Conic, `ConicImprove, `Completion, `StencilCount, `FinslerFastMarching]
   let mut names : Array Name := #[]
   let mut modules : Nat := 0
   for i in [:env.header.moduleNames.size] do

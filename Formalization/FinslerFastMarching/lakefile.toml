@@ -34,3 +34,6 @@ name = "RegularImprove"
 [[lean_exe]]
 name = "finsler_bench"
 root = "RegularImprove.ExecuteBench"
+
+[[lean_lib]]
+name = "ConicImprove"
