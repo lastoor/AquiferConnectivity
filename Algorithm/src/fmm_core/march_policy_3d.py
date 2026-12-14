@@ -41,8 +41,30 @@ def _ordered_rings(solver, padded_shape):
     return rays @ strides, rays*solver.spacing, np.array(order), np.array(offsets)
 
 
+def _adaptive_incidence(solver, padded_shape):
+    """Two consecutive neighbors per face incident on a selected ray.
+
+    A coarse cone can abut multiple refined cones. Instead of requiring a
+    closed link polygon, enumerate each triangle with every possible last
+    accepted vertex. A shared edge may be visited twice; no edge outside an
+    active triangle enters the minimum. Rows are shared across equal fans.
+    """
+    rays = solver._supports[0][:, 0]
+    lookup = {tuple(r): i for i, r in enumerate(rays)}
+    tri = np.array([[lookup[tuple(r)] for r in face] for face in solver._faces])
+    owner, index = np.nonzero(solver._active)
+    f = tri[index]
+    keys = (owner[:, None]*len(rays) + f).ravel()
+    other = f[:, [[1, 2], [2, 0], [0, 1]]].reshape(-1, 2)
+    ring = other[np.argsort(keys, kind="stable")].ravel()
+    count = np.bincount(keys, minlength=len(solver._active)*len(rays))
+    offsets = np.concatenate(([0], np.cumsum(2*count)))
+    strides = (1, padded_shape[2], padded_shape[2]*padded_shape[1])
+    return rays @ strides, rays*solver.spacing, ring, offsets
+
+
 @njit(cache=True)
-def _march(speed, axis, state, seeds, stride, rays, ring, offsets, a, b, drift):
+def _march(speed, axis, state, seeds, groups, stride, rays, ring, offsets, a, b, drift):
     """Settle each node once; inspect each support on its last settlement.
 
     For each pending center u affected by the settlement of i, inspect
@@ -56,6 +78,8 @@ def _march(speed, axis, state, seeds, stride, rays, ring, offsets, a, b, drift):
     """
     time = np.full(len(speed), np.inf)
     policy = np.zeros((len(speed), 3))
+    step_length = np.zeros(len(speed))
+    adaptive = len(groups) != 0
     queue = [(0., i) for i in seeds]
     heapq.heapify(queue)
     for i in seeds:
@@ -71,6 +95,10 @@ def _march(speed, axis, state, seeds, stride, rays, ring, offsets, a, b, drift):
             u = i-stride[f]
             if state[u] != 0 or time[u] <= ti:
                 continue
+            row = f + groups[u]*len(stride) if adaptive else f
+            begin, end = offsets[row], offsets[row+1]
+            if begin == end:
+                continue
             px, py, pz = rays[f, 0], rays[f, 1], rays[f, 2]
             ex, ey, ez = axis[u, 0], axis[u, 1], axis[u, 2]
             s = speed[u]
@@ -81,7 +109,9 @@ def _march(speed, axis, state, seeds, stride, rays, ring, offsets, a, b, drift):
             wx, wy, wz = px, py, pz
             prev_ok = False
             dx = dy = dz = ed = g = q = dt = 0.
-            for l in range(offsets[f], offsets[f+1]):
+            for l in range(begin, end):
+                if adaptive and (l-begin) % 2 == 0:
+                    prev_ok = False  # next independent pair of neighbors
                 ray = ring[l]
                 j = u+stride[ray]
                 if state[j] != 1:
@@ -95,7 +125,7 @@ def _march(speed, axis, state, seeds, stride, rays, ring, offsets, a, b, drift):
                 m = b2*(px*hx + py*hy + pz*hz) + delta*ep*eh
                 dh = (time[j]-ti)*s - drift*eh
                 denom = k-dh*dh
-                if denom > 0 and l+1 < offsets[f+1]:
+                if denom > 0 and (adaptive or l+1 < end):
                     r = math.sqrt((pp*k-m*m)/denom)
                     t = -(m + r*dh)/k
                     if 0. < t < 1.:
@@ -130,11 +160,12 @@ def _march(speed, axis, state, seeds, stride, rays, ring, offsets, a, b, drift):
             if cost < time[u]:
                 norm = math.sqrt(wx*wx + wy*wy + wz*wz)
                 time[u] = cost
+                step_length[u] = norm
                 policy[u, 0] = wx/norm
                 policy[u, 1] = wy/norm
                 policy[u, 2] = wz/norm
                 heapq.heappush(queue, (cost, u))
-    return time, policy
+    return time, policy, step_length
 
 
 def solve_with_policy(solver, source_mask):
@@ -154,10 +185,16 @@ def solve_with_policy(solver, source_mask):
     speed = np.pad(solver.speed, r).ravel()
     axis = np.pad(solver.axis, ((r, r), (r, r), (r, r), (0, 0))).reshape(-1, 3)
     seeds = np.flatnonzero(np.pad(mask, r))
-    time, policy = _march(speed, axis, state.ravel(), seeds,
-                          *_ordered_rings(solver, state.shape),
-                          solver.parallel, solver.transverse, solver.drift)
+    if solver._groups is None:
+        groups = np.empty(0, np.int32)
+        incidence = _ordered_rings(solver, state.shape)
+    else:
+        groups = np.pad(solver._groups, r).ravel()
+        incidence = _adaptive_incidence(solver, state.shape)
+    time, policy, lengths = _march(speed, axis, state.ravel(), seeds, groups, *incidence,
+                                  solver.parallel, solver.transverse, solver.drift)
     T = time.reshape(state.shape)[r:-r, r:-r, r:-r].copy()
     if not np.all(np.isfinite(T)):
         raise FloatingPointError("unresolved nodes; check metric scale and mask")
+    solver.last_step_length = lengths.reshape(state.shape)[r:-r, r:-r, r:-r].copy()
     return T, policy.reshape(state.shape+(3,))[r:-r, r:-r, r:-r].copy()

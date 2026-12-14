@@ -76,6 +76,29 @@ queue="heap" forces that reference implementation. With fixed radius and
 bounded speed range the dense-bucket march visits O(N) incidences on N
 nodes. This does not imply linear work for arbitrary anisotropy.
 
+
+**Locally adaptive regular fan.** Pass `stencil="adaptive"` to
+`FMASR3D` to enable the revised fan; `stencil="uniform"` retains the
+original common fan for compatibility and paired comparisons. The
+adaptive mode starts with the six signed cube charts and refines failed
+cones via primitive lattice mediants. A positive local support-gap test
+certifies a whole retained cone against all barycentric combinations.
+An orientation-independent certificate terminates the tree. The
+result is a complete cover, not a conforming finite-element mesh.
+Incidence patterns are shared only when the split decisions are
+identical; velocity directions are not quantized or replaced by a bin
+representative. If the tree exceeds the radius budget, the solver
+reverts to an independently certified uniform fan, or errors if that
+also cannot be certified.
+
+`faces_at((z, y, x))` gives the active integer offset triangles at a
+node. `radius` and `face_count` are maxima and `stencil_stats` reports
+means, maximum physical ray length and fallback counts. Local updates
+still test all triangle, edge and vertex supports. This implementation
+does not use the theoretical sharp asymptotic cover from the formal
+existence result; its accelerator uses ordinary floating-point
+arithmetic, not an interval certificate.
+
 **Downstream slab.** solve_conic_slab_3d computes cost to the full last
 x-plane, with optional terminal costs of shape (nz, ny). It requires
 W_x > 0 and 0 ≤ self_speed ≤ W_x everywhere. For positive self-speed s it
@@ -149,6 +172,42 @@ integrated trace action and grid label differ by more than 10%; neither a
 flag nor its absence certifies continuum accuracy. When a particle file is present,
 `*_same_start` fields describe a second trace from the fastest sampled
 particle launch. Particle data do not enter the front solve.
+
+
+#### Revised regular path benchmark
+
+With the 3D FlowSimulation outputs in `DATA`, run from `Algorithm/`:
+
+~~~bash
+python validation3d/regular_benchmark.py --inputs DATA --out RUN --pool16
+python validation3d/regular_screen.py --inputs DATA --fm-dir RUN/uniform --pool16
+python validation3d/regular_screen.py --inputs DATA --fm-dir RUN/adaptive --pool16
+python validation3d/regular_report.py --base RUN --out FIGURES --pool16
+~~~
+
+Pass `--pool16` only when the independent `challenge16_SEED.npz`
+files are available; otherwise omit it in all four commands. See each
+script's `--help` for seed subsets, two-stage execution, and screening
+output. The optional `grid8_SEED.npz` time maps enable retrospective
+dense inlet-rank diagnostics and independent replay checks. The benchmark uses separate uniform and adaptive
+paths, stores the inlet grid label separately from any path action,
+and reports independent launches as well as matched inlets. The
+optional 16× challenge adds a second independently refined particle
+search and keeps the original 1×/4×/8× reference for sensitivity.
+“Fastest particle” means fastest **sampled** passive release, not a
+global optimum over all inlet points.
+
+Cell-split quadrature integrates the same directional Randers gauge
+along both raw and optionally polished polylines. The polishing stage
+changes the transverse path coordinates while holding the launch fixed,
+constraining the curve to the box and letting its endpoint slide on
+the outlet. It uses the raw Finsler trace and velocity field, not the
+particle trajectory, and does not change the FMM inlet choice or
+grid label. Both raw and polished curves are recorded. A decrease in
+the Randers action need not make a curve more like passive advection.
+The optional launch screen instead starts **passive** particles on
+a shortlist picked from the FMM inlet map; it is not another Finsler
+path or a speedup claim.
 
 For the reproducible paired comparison, place the 3D-enabled
 [FlowSimulation](https://github.com/lastoor/FlowSimulation) checkout beside

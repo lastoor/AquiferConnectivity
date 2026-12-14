@@ -171,11 +171,135 @@ def _certificate(faces, step, parallel, transverse, drift, max_speed, *, scaled=
     return gap * lengths.min() / max_speed
 
 
+def _face_tree(step, parallel, transverse, drift, max_speed, max_radius):
+    """Create a finite binary hierarchy with an orientation-free leaf bound.
+
+    Bisect the largest physical angle with the primitive ray of the sum.
+    The two subcones cover their parent exactly. Adjacent cells need not
+    choose the same depth: this is a cover, not a conforming FE mesh.
+    Return None to request the original certified cube if that hierarchy
+    would exceed the radius budget. No uncertified leaves are used.
+    """
+    faces, parents, leaves = [], [], []
+
+    def grow(tri, parent):
+        index = len(faces)
+        faces.append(tri)
+        parents.append(parent)
+        gap = _certificate(tri[None], step, parallel, transverse, abs(drift), max_speed)
+        if gap > 0. and math.isfinite(gap):
+            leaves.append(gap)
+            return True
+        leaves.append(0.)
+        v = tri * step
+        v /= np.linalg.norm(v, axis=1, keepdims=True)
+        i = np.argmin(np.sum(v * np.roll(v, -1, axis=0), axis=1))
+        p, q, r = np.roll(tri, -i, axis=0)
+        mid = p + q
+        mid //= math.gcd(*mid)
+        if np.max(np.abs(mid)) > max_radius:
+            return False
+        return (grow(np.array([p, r, mid]), index) and
+                grow(np.array([mid, r, q]), index))
+
+    if not all(grow(tri, -1) for tri in _cube(1)):
+        return None
+    return np.array(faces), np.array(parents), np.array(leaves)
+
+
+def _local_failures(unit, cosines, axes, a, b, drift, margin):
+    """Strict support test for a whole Randers face, not pairwise F-acuteness.
+
+    Write B = b² I + (a²-b²) ee', A = sqrt(B), and F(w)s = |Aw|-c e'w.
+    For unit rays x_i put m_i=|Ax_i| and d_i=c e'x_i / m_i. Require
+      (x_i' B x_j)/(m_i m_j) >= max(0,d_i,d_j) + margin
+    for each pair, including the diagonals. For w = sum t_j x_j with
+    t_j >= 0, summing over j and using |Aw| <= sum t_j m_j gives
+      s grad F(w)' x_i >= m_i * margin.
+    The nonnegative threshold matters when d_i<0. Rescaling each x_i
+    back to a physical lattice ray preserves positivity. By stationarity
+    and homogeneity the active label gap is precisely grad F(w)' ray_i.
+    """
+    proj = np.einsum("ij,kj->ik", unit, axes)
+    delta = a*a - b*b
+    m = np.sqrt(b*b + delta*proj*proj)
+    rhs = np.maximum(drift*proj, 0.) + margin*m
+    ok = np.all(m >= rhs, axis=0)
+    for i, j in ((0, 1), (1, 2), (2, 0)):
+        cross = b*b*cosines[i] + delta*proj[i]*proj[j]
+        ok &= cross >= np.maximum(rhs[i]*m[j], rhs[j]*m[i])
+    return ~ok
+
+
+def _adaptive_cover(tree, axis, step, a, b, drift, max_speed):
+    """Share incidences only for exactly equal split decisions, never bin e."""
+    faces, parents, leaf_gaps = tree
+    physical = faces * step
+    unit = physical / np.linalg.norm(physical, axis=2, keepdims=True)
+    cosines = np.sum(unit * np.roll(unit, -1, axis=1), axis=2)
+    # A fixed positive safety margin, not a claim of interval arithmetic.
+    margin = 1.e-3
+    internal = np.flatnonzero(leaf_gaps == 0.)
+    gap = leaf_gaps[leaf_gaps > 0.].min()
+    if len(internal):
+        gap = min(gap, margin*min(a, b)*min(step)/max_speed)
+    # A packed signature contains only bits for non-leaf triangles.
+    axes = axis.reshape(-1, 3)
+    packed = np.zeros((len(axes), (len(internal)+7)//8), np.uint8)
+    for begin in range(0, len(axes), 32768):
+        e = axes[begin:begin+32768]
+        # Tree order is preorder. Only children of failed faces need testing.
+        failed = {-1: np.arange(len(e))}
+        for bit, face in enumerate(internal):
+            node = failed[parents[face]]
+            if len(node):
+                bad = _local_failures(unit[face], cosines[face], e[node], a, b,
+                                      drift, margin)
+                node = node[bad]
+                packed[begin+node, bit//8] |= np.uint8(1 << (bit % 8))
+            failed[face] = node
+    # Compact the split decisions before building the full face masks.
+    if len(internal):
+        keys = packed.view(np.dtype((np.void, packed.shape[1]))).ravel()
+        _, first, groups = np.unique(keys, return_index=True, return_inverse=True)
+        bits = np.unpackbits(packed[first], axis=1, bitorder="little")
+    else:
+        groups = np.zeros(len(axes), np.int32)
+        bits = np.zeros((1, 0), np.uint8)
+    split = np.zeros((len(bits), len(faces)), bool)
+    split[:, internal] = bits[:, :len(internal)]
+    active = split[:, parents]
+    active[:, parents == -1] = True
+    active &= ~split
+    used = active.any(axis=0)
+    return faces[used], active[:, used], groups.astype(np.int32).reshape(axis.shape[:-1]), gap
+
+
+def _member_mask(active, faces, supports):
+    """Map undirected face membership onto each rotated subface incidence."""
+    width = supports.shape[1]
+    if width == 3:
+        return np.tile(active, (1, 3))
+    lookup = {tuple(map(tuple, off)): i for i, off in enumerate(supports)}
+    result = np.zeros((len(active), len(supports)), bool)
+    for k, face in enumerate(faces):
+        for i in range(3):
+            p = tuple(face[i])
+            if width == 1:
+                result[:, lookup[(p,)]] |= active[:, k]
+            else:
+                q = tuple(face[(i+1) % 3])
+                result[:, lookup[(p, q)]] |= active[:, k]
+                result[:, lookup[(q, p)]] |= active[:, k]
+    return result
+
+
 def _incidences(faces):
     """All nonempty simplex supports, once for each possible last accepted ray."""
     rays = np.unique(faces.reshape(-1, 3), axis=0)
     edges = np.concatenate([faces[:, [i, (i + 1) % 3]] for i in range(3)])
-    # Each undirected edge has two incident triangles; deduplicate all directions.
+    # A nonconforming angular cover can have open links. Deduplicate both
+    # orientations even for an edge belonging to a single triangle.
     edges = np.unique(np.concatenate([edges, edges[:, ::-1]]), axis=0)
     triangles = np.concatenate([np.roll(faces, i, axis=1) for i in range(3)])
     return rays[:, None], edges, triangles
@@ -231,8 +355,11 @@ class FMASR3D:
     At each node F(v) = (sqrt(a²(e.v)² + b²|v_perp|²) - c e.v) / speed
     with e parallel to W, a=(back_factor+1)/2, b=1/perp_ratio and
     c=(back_factor-1)/2. 'from_source' reverses F for outward marching.
-    The same certified fan is shared by all nodes. Refining the cube is
-    conservative; if max_radius is too small there is no unsafe fallback.
+    stencil="uniform" shares the legacy certified cube fan across all nodes.
+    stencil="adaptive" prunes a primitive mediant hierarchy using the local
+    Randers axis; failure to build the hierarchy within max_radius triggers
+    a certified uniform fallback or an error, never an uncertified update.
+    radius and face_count are maxima. stencil_stats reports node averages.
 
     solve(mask) imposes zero at mask nodes and uses no exterior neighbors.
     solve() imposes zero on the first exterior stencil collar instead.
@@ -243,7 +370,7 @@ class FMASR3D:
 
     def __init__(self, W, *, spacing=(1., 1., 1.), direction="from_source",
                  perp_ratio=.5, back_factor=2., isotropic_only=False,
-                 min_speed=None, max_radius=8, queue="bucket"):
+                 min_speed=None, max_radius=8, queue="bucket", stencil="uniform"):
         W, self.spacing = _field(W, spacing)
         if direction not in ("from_source", "to_source"):
             raise ValueError("direction must be 'from_source' or 'to_source'")
@@ -271,27 +398,59 @@ class FMASR3D:
         self.drift = 0. if isotropic_only else .5 * (back_factor - 1)
         if direction == "from_source":
             self.drift = -self.drift
-        # Prefer the original certificate when it succeeds anywhere in the
-        # allowed radius range. This preserves existing default stencils and
-        # labels; the transformed-angle test extends coverage to harder metrics.
+        if stencil not in ("uniform", "adaptive"):
+            raise ValueError("stencil must be 'uniform' or 'adaptive'")
+        self.stencil = stencil
+        self.last_step_length = None
         speed_max = float(self.speed.max())
-        for scaled in (False, True):
-            for radius in range(1, max_radius + 1):
-                faces = _cube(radius)
-                gap = _certificate(faces, self.spacing, self.parallel, self.transverse,
-                                   abs(self.drift), speed_max, scaled=scaled)
-                if np.isfinite(gap) and gap > 0:
-                    self.radius = radius
-                    self.face_count = len(faces)
-                    self.bucket_width = .5 * gap  # slack against roundoff
-                    self._supports = _incidences(faces)
-                    break
-            else:
-                continue
-            break
+        tree = None
+        self._groups = self._active = None
+        if stencil == "adaptive":
+            tree = _face_tree(self.spacing, self.parallel, self.transverse, self.drift,
+                              speed_max, max_radius)
+        if tree is not None:
+            faces, self._active, self._groups, gap = _adaptive_cover(
+                tree, self.axis, self.spacing, self.parallel, self.transverse,
+                self.drift, speed_max)
         else:
-            raise ValueError("cannot certify a causal fan; increase max_radius or reduce "
-                             "anisotropy / grid aspect ratio")
+            # Preserve the original default stencil and all legacy labels.
+            # A failed adaptive hierarchy can fall back only to a certified fan.
+            for scaled in (False, True):
+                for radius in range(1, max_radius + 1):
+                    faces = _cube(radius)
+                    gap = _certificate(faces, self.spacing, self.parallel, self.transverse,
+                                       abs(self.drift), speed_max, scaled=scaled)
+                    if np.isfinite(gap) and gap > 0:
+                        break
+                else:
+                    continue
+                break
+            else:
+                raise ValueError("cannot certify a causal fan; increase max_radius or reduce "
+                                 "anisotropy / grid aspect ratio")
+        if not np.isfinite(gap) or gap <= 0:
+            raise FloatingPointError("nonpositive numerical support gap")
+        self._faces = faces
+        self.radius = int(np.max(np.abs(faces)))
+        self._supports = _incidences(faces)
+        self.bucket_width = .5 * gap  # slack against roundoff
+        if self._active is None:
+            counts = np.array([len(faces)])
+            freq = np.array([self.speed.size])
+            ray_counts = np.array([len(self._supports[0])])
+        else:
+            counts = self._active.sum(axis=1)
+            freq = np.bincount(self._groups.ravel())
+            ray_counts = _member_mask(self._active, faces, self._supports[0]).sum(axis=1)
+        self.face_count = int(counts.max())
+        self.stencil_stats = dict(
+            min_faces=int(counts.min()), max_faces=self.face_count,
+            mean_faces=float(np.average(counts, weights=freq)),
+            mean_rays=float(np.average(ray_counts, weights=freq)),
+            max_ray_length=float(np.linalg.norm(faces*self.spacing, axis=2).max()),
+            distinct_fans=len(counts), min_gap=float(gap),
+            fallback_nodes=self.speed.size if stencil == "adaptive" and tree is None else 0,
+        )
 
         # A monotone axial path reaches any source, or an exterior node,
         # for at most this cost. Allocate O(N) bucket slots or use a heap.
@@ -307,6 +466,17 @@ class FMASR3D:
     def from_velocity_field(cls, W_field, **kwargs):
         """Build a solver from physical nodal velocity W_field[nz,ny,nx,3]."""
         return cls(W_field, **kwargs)
+
+    def faces_at(self, index):
+        """Integer xyz offsets of all triangles for one (z,y,x) node."""
+        node = np.asarray(index)
+        if node.shape != (3,) or not np.issubdtype(node.dtype, np.integer):
+            raise ValueError("index must be an integer (z, y, x) triple")
+        if np.any(node < 0) or np.any(node >= self.speed.shape):
+            raise IndexError("node outside solver grid")
+        if self._groups is None:
+            return self._faces.copy()
+        return self._faces[self._active[self._groups[tuple(node)]]]
 
     def solve(self, source_mask=None):
         """Return T[nz,ny,nx]. A bucket is an ordering device, not rounding."""
@@ -369,6 +539,9 @@ class FMASR3D:
                 T[index] = cost
 
         supports = [(o[:, 0], o @ strides, o * self.spacing) for o in self._supports]
+        groups = None if self._groups is None else np.pad(self._groups, r).ravel()
+        masks = ([None]*3 if groups is None else
+                 [_member_mask(self._active, self._faces, s) for s in self._supports])
         count = 0
         for group in events():
             accepted = np.fromiter(group, dtype=int)
@@ -379,7 +552,7 @@ class FMASR3D:
             xyz = np.column_stack(np.unravel_index(accepted, source.shape))[:, ::-1]
             # Enumerate each support only when its last vertex settles. The
             # positive margin excludes a dependency inside the current bucket.
-            for first, flat, physical in supports:
+            for (first, flat, physical), mask in zip(supports, masks):
                 chunk = max(1, 65536 // len(first))
                 for start in range(0, accepted.size, chunk):
                     origins = xyz[start:start+chunk, None, :] - first
@@ -387,6 +560,8 @@ class FMASR3D:
                     row, face = np.nonzero(valid)
                     node = origins[row, face] @ strides
                     pending = ranks[node] < 0
+                    if mask is not None:
+                        pending &= mask[groups[node], face]
                     node, face = node[pending], face[pending]
                     if not node.size:
                         continue
@@ -417,6 +592,8 @@ class FMASR3D:
         Requires Numba, and an explicit source mask. The compiled variant
         uses a binary heap even when solve() would choose direct buckets.
         Use direction="to_source" to follow a downstream path to an outlet.
+        last_step_length records the physical norm of the winning weighted
+        predecessor offset (zero at sources), not an integrated trajectory.
         """
         from .march_policy_3d import solve_with_policy
 

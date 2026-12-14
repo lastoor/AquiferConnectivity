@@ -1,0 +1,54 @@
+{
+  "reference_pde_checks": {
+    "euclidean": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 8.22666379463044e-11,
+      "max_boundary_value": 0.0
+    },
+    "ellipsoid_axis4": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 8.22666379463044e-11,
+      "max_boundary_value": 0.0
+    },
+    "ellipsoid_tilt4": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 1.1582101944185297e-10,
+      "max_boundary_value": 0.0
+    },
+    "drift_tilt3": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 1.6542678338282713e-10,
+      "max_boundary_value": 0.0
+    },
+    "drift_tilt10": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 1.614950395634196e-10,
+      "max_boundary_value": 0.0
+    },
+    "randers_10x": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 2.2103696650788152e-10,
+      "max_boundary_value": 0.0
+    },
+    "graded_iso": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 2.768396623054059e-10,
+      "max_boundary_value": 0.0
+    },
+    "graded_tilt4": {
+      "samples": 4096,
+      "smooth": 4096,
+      "max_eikonal_defect": 2.517636099597098e-10,
+      "max_boundary_value": 0.0
+    }
+  },
+  "orientation_reversal_passed": true,
+  "elapsed_seconds": 10.345845491999967
+}
