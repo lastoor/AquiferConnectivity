@@ -13,7 +13,10 @@ from pathlib import Path
 import numpy as np
 from scipy.interpolate import RegularGridInterpolator
 
-from compare import vertex_wind
+if __package__:
+    from .compare import vertex_wind
+else:
+    from compare import vertex_wind
 from fmm_core import FMASR3D, trace_to_outlet
 
 

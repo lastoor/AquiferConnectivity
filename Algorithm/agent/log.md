@@ -369,3 +369,31 @@
 - Recorded an explicit warning for more than a 10% difference between
   an integrated reconstructed Randers action and its original grid label,
   for both free and matched starts. This does not change either result.
+
+## 2026-12-14
+
+- Added `stencil="adaptive"` to the regular 3D Randers marcher. A
+  primitive-mediant hierarchy with local whole-face support tests keeps
+  the full triangular update while shortening typical rays and
+  reducing the number of active faces. The previous uniform certified
+  fan remains the default and an explicit ablation. Equal split
+  decisions share incidence data; no orientation binning is used.
+- Added cell-split Randers path action, independent quadrature checks
+  and optional fixed-inlet action polishing. Refined actions are
+  not marching labels, passive travel times, or global optimality
+  certificates.
+- Repeated the 10× upstream/sideways comparison on ten fresh
+  100×80×80 fields (seeds 133–142, SD of ln K = 1.5) with the same
+  field law and boundaries. Added independent/matched inlets,
+  paired legacy and adaptive runs, a separate 16× particle
+  challenge, figures, and native particle replay of selected
+  factor-8 inlet rankings. No change to conic or 2D algorithms.
+- Ran genuine bucket/heap equivalence, NumPy/Numba comparison,
+  analytic plane checks with spatially varying speed and direction,
+  and full-support spot checks. The fresh run and reference-only
+  particle controls used CPU, with no CUDA device available.
+- Independently audited the floating-point Bellman equation on all
+  6,561,000 adaptive nonterminal nodes (501,150,018 nonempty local
+  face records), using feasible primal/dual checks separate from
+  the marching optimizer. This is a numerical residual check,
+  not an interval or Lean certificate.

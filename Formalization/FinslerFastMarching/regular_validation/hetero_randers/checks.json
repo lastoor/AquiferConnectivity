@@ -1,0 +1,35 @@
+{
+  "python": "3.12.16",
+  "numpy": "2.5.5",
+  "numba": "0.68.1",
+  "reference_revision": "07a08f525fad5245e09c277c884b5b90b01ec170",
+  "solver_sha256": {
+    "fm_3d.py": "2ce6d1cb6d255493c5553dfe2a5ac5e6a0025452d7acd3f4c9623ba167a71cf8",
+    "march_policy_3d.py": "0b3e21e7a1effab63f3c185665d03b427c37f8acbd8d7abde2f3eae3e2484b97"
+  },
+  "resolutions": [
+    8,
+    16,
+    32,
+    64
+  ],
+  "audit": {
+    "graded_randers_3x4": {
+      "grid_free_samples": 4096,
+      "smooth_individual_branches": 6,
+      "absolute_dual_eikonal_defect": 1.3533859588577002e-09,
+      "max_face_value": 0.0,
+      "height_search_samples": 256,
+      "max_height_search_cost_difference": 7.299716386910404e-15
+    },
+    "graded_randers_10x10": {
+      "grid_free_samples": 4096,
+      "smooth_individual_branches": 6,
+      "absolute_dual_eikonal_defect": 4.2625680762853335e-09,
+      "max_face_value": 0.0,
+      "height_search_samples": 256,
+      "max_height_search_cost_difference": 3.3362201889985954e-14
+    }
+  },
+  "elapsed_s": 40.52040556299971
+}
