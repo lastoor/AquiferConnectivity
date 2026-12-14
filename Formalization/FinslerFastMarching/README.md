@@ -1,7 +1,7 @@
 # 3D Finsler fast marching — Lean 4 formalization
 
 For the revised regular theorem, see [Regular 3D revision](REGULAR_REVISION.md).
-The conic source is unchanged in this revision.
+For the new conic results, start with [Conic 3D revision](CONIC_REVISION.md) and [verification and limits](CONIC_REVIEW.md). The prior regular and conic proofs remain in the project.
 
 The two schemes use different causal orderings. The regular scheme minimizes a frozen Finsler cost over a simplicial stencil and orders labels using a strict predecessor gap. The conic scheme here is the positive-progress slab scheme; it orders slices by a prescribed increasing coordinate. It is not a theorem for arbitrary cones that lack such an ordering.
 
